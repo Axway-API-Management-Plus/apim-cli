@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.FilterProvider;
 import com.fasterxml.jackson.databind.ser.impl.SimpleBeanPropertyFilter;
 import com.fasterxml.jackson.databind.ser.impl.SimpleFilterProvider;
+import com.github.tomakehurst.wiremock.client.WireMock;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -934,5 +935,76 @@ public class APIManagerAPIAdapterTest extends WiremockWrapper {
         Assert.assertEquals(api.getInboundProfiles().size(), 2, "No profile must get lost");
         Assert.assertTrue(api.getInboundProfiles().containsKey("deletePet"), "Profile must be translated to the name of the method");
         Assert.assertFalse(api.getInboundProfiles().containsKey(deletePet.getId()));
+    }
+
+    private static final String APP_QUOTA_PATH = "/api/portal/v1.4/applications/%s/quota";
+
+    private ClientApplication appWithQuota(String appId, String quotaId, String apiId) {
+        ClientApplication app = new ClientApplication();
+        app.setId(appId);
+        app.setName("App " + appId);
+        APIQuota quota = new APIQuota();
+        quota.setId(quotaId);
+        List<QuotaRestriction> restrictions = new ArrayList<>();
+        if (apiId != null) {
+            QuotaRestriction restriction = new QuotaRestriction();
+            restriction.setApiId(apiId);
+            restriction.setMethod("*");
+            restriction.setType(QuotaRestrictionType.throttle);
+            Map<String, String> config = new HashMap<>();
+            config.put("messages", "10");
+            config.put("period", "second");
+            restriction.setConfig(config);
+            restrictions.add(restriction);
+        }
+        quota.setRestrictions(restrictions);
+        app.setAppQuota(quota);
+        return app;
+    }
+
+    private API apiWithApplications(ClientApplication... apps) throws AppException {
+        APIFilter filter = new APIFilter.Builder().hasId("e4ded8c8-0a40-4b50-bc13-552fb7209150").build();
+        API api = apiManagerAPIAdapter.getAPI(filter, true);
+        api.setApplications(new ArrayList<>(Arrays.asList(apps)));
+        return api;
+    }
+
+    // Issue #593: An app with an overridden quota without restrictions must not be updated, just because another app was
+    @Test
+    public void upgradeAccessDoesNotUpdateEmptyAppQuotaOfOtherApp() throws AppException {
+        String appWithRestriction = "11111111-1111-1111-1111-111111111111";
+        String appWithoutRestriction = "22222222-2222-2222-2222-222222222222";
+        WireMock.configureFor("localhost", 8075);
+        getWireMockServer().stubFor(WireMock.put(WireMock.urlPathMatching(String.format(APP_QUOTA_PATH, ".*"))).willReturn(WireMock.ok()));
+        getWireMockServer().resetRequests();
+        API api = apiWithApplications();
+        api.setApplications(new ArrayList<>(Arrays.asList(
+            appWithQuota(appWithRestriction, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", api.getId()),
+            appWithQuota(appWithoutRestriction, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", null))));
+        apiManagerAPIAdapter.upgradeAccessToNewerAPIWrapper(api, api, false, false, 0);
+        getWireMockServer().verify(1, WireMock.putRequestedFor(WireMock.urlPathEqualTo(String.format(APP_QUOTA_PATH, appWithRestriction))));
+        getWireMockServer().verify(0, WireMock.putRequestedFor(WireMock.urlPathEqualTo(String.format(APP_QUOTA_PATH, appWithoutRestriction))));
+    }
+
+    @Test
+    public void upgradeAccessIgnoresAppWithOnlyEmptyAppQuota() throws AppException {
+        String appWithoutRestriction = "22222222-2222-2222-2222-222222222222";
+        getWireMockServer().resetRequests();
+        API api = apiWithApplications();
+        api.setApplications(new ArrayList<>(Collections.singletonList(
+            appWithQuota(appWithoutRestriction, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", null))));
+        apiManagerAPIAdapter.upgradeAccessToNewerAPIWrapper(api, api, false, false, 0);
+        getWireMockServer().verify(0, WireMock.putRequestedFor(WireMock.urlPathMatching(String.format(APP_QUOTA_PATH, ".*"))));
+    }
+
+    @Test
+    public void upgradeAccessIgnoresRestrictionOfOtherAPI() throws AppException {
+        String appId = "33333333-3333-3333-3333-333333333333";
+        getWireMockServer().resetRequests();
+        API api = apiWithApplications();
+        api.setApplications(new ArrayList<>(Collections.singletonList(
+            appWithQuota(appId, "cccccccc-cccc-cccc-cccc-cccccccccccc", "99999999-9999-9999-9999-999999999999"))));
+        apiManagerAPIAdapter.upgradeAccessToNewerAPIWrapper(api, api, false, false, 0);
+        getWireMockServer().verify(0, WireMock.putRequestedFor(WireMock.urlPathEqualTo(String.format(APP_QUOTA_PATH, appId))));
     }
 }

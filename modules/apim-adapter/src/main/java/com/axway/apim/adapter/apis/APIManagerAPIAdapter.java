@@ -963,19 +963,22 @@ public class APIManagerAPIAdapter {
     public void upgradeAccessToNewerAPIWrapper(API apiToUpgradeAccess, API referenceAPI, boolean deprecateRefApi, boolean retireRefApi, long retirementDateRefApi) throws AppException {
         APIManagerAPIMethodAdapter methodAdapter = APIManagerAdapter.getInstance().getMethodAdapter();
         upgradeAccessToNewerAPI(apiToUpgradeAccess, referenceAPI, deprecateRefApi, retireRefApi, retirementDateRefApi);
-        boolean updateAppQuota = false;
         if (!referenceAPI.getApplications().isEmpty()) {
             LOG.debug("Found: {} subscribed applications for this API. Taking over potentially configured quota configuration.", referenceAPI.getApplications().size());
             for (ClientApplication app : referenceAPI.getApplications()) {
+                // The application quota is only taken over, if this very application has a restriction for the reference API.
+                // An application with an overridden quota without any restriction must not be updated, API-Manager rejects it with "No constraints" (#593)
+                boolean updateAppQuota = false;
                 if (app.getAppQuota() == null) continue;
                 // REST-API for App-Quota is also returning Default-Quotas, but we have to ignore them here!
                 if (app.getAppQuota().getId().equals(APIManagerAdapter.APPLICATION_DEFAULT_QUOTA) || app.getAppQuota().getId().equals(APIManagerAdapter.SYSTEM_API_QUOTA))
                     continue;
+                if (app.getAppQuota().getRestrictions() == null) continue;
                 for (QuotaRestriction restriction : app.getAppQuota().getRestrictions()) {
-                    if (restriction.getApiId().equals(referenceAPI.getId())) { // This application has a restriction for this specific API
+                    if (referenceAPI.getId().equals(restriction.getApiId())) { // This application has a restriction for this specific API
                         updateAppQuota = true;
                         restriction.setApiId(apiToUpgradeAccess.getId()); // Take over the quota config to new API
-                        if (!restriction.getMethod().equals("*")) { // The restriction is for a specific method
+                        if (restriction.getMethod() != null && !"*".equals(restriction.getMethod())) { // The restriction is for a specific method
                             String originalMethodName = methodAdapter.getMethodForId(referenceAPI.getId(), restriction.getMethod()).getName();
                             // Try to find the same operation for the newly created API based on the name
                             String newMethodId = methodAdapter.getMethodForName(apiToUpgradeAccess.getId(), originalMethodName).getId();

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 # [1.15.2] In progress
 
+### Fixed
+- `api import` failed with `Error taking over application quota to new API ... "No constraints"` if an application subscribed to the API has an overridden
+  application quota without any restriction ([#593](https://github.com/Axway-API-Management-Plus/apim-cli/issues/593)). The quota of an application is now only
+  taken over to the newly created API, if that application has a restriction for the replaced API. Before, one application with such a restriction caused
+  the update of all following applications, including those with an empty quota, which API-Manager rejects.
+
 # [1.15.1] 2026-11-25
 
 ### Added
